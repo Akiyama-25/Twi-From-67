@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Twi From 67</string>
-    <string name="xposed_description">现代化的 LSPosed 模块，用于自定义 X (Twitter) 12.36+ 推文分享来源参数（?s=）</string>
+    <string name="xposed_description">现代化的 LSPosed 模块，用于自定义 X (Twitter) 12.36+ 推文分享来源参数（?s=）与分享溯源码（?a=）</string>
 
     <!-- Status -->
     <string name="status_active">LSPosed 模块已激活</string>
@@ -9,11 +9,14 @@
 
     <!-- Parameter Config -->
     <string name="section_param_title">分享来源参数 (?s=)</string>
-    <string name="section_param_desc">自定义推文分享链接末尾追加的来源识别代码（数字）</string>
-    <string name="hint_custom_s">阿拉伯数字（如 67、19、46，留空默认为 67）</string>
+    <string name="section_param_desc">自定义推文分享链接末尾追加的来源代码（不限除空格外的任意字符）</string>
+    <string name="hint_custom_s">除空格外任意字符（如 67、19、中英文、符号等，留空默认为 67）</string>
+    <string name="switch_custom_a">自定义分享溯源码 (?a=)</string>
+    <string name="switch_custom_a_desc">仅在开启时向推文链接嵌入自定义 ?a= 参数，关闭时不嵌入</string>
+    <string name="hint_custom_a">除空格外任意字符（如 _rSRApe91QBkFlDlrOQ、自定义文本等）</string>
     <string name="btn_save">保存配置</string>
     <string name="msg_saved_success">配置已保存</string>
-    <string name="err_invalid_number">请输入有效的阿拉伯数字</string>
+    <string name="err_invalid_number">请输入不含空格的有效字符</string>
 
     <!-- Presets -->
     <string name="presets_title">快捷预设</string>
@@ -33,9 +36,9 @@
     <!-- Options -->
     <string name="section_options_title">功能选项</string>
     <string name="switch_enable">启用链接拦截</string>
-    <string name="switch_enable_desc">拦截 X 内的剪贴板复制及系统分享并修改 ?s= 参数</string>
+    <string name="switch_enable_desc">拦截 X 内的剪贴板复制及系统分享并修改 ?s= 与 ?a= 参数</string>
     <string name="switch_clean">清理多余追踪参数</string>
-    <string name="switch_clean_desc">移除 ?a= 等跟踪识别后缀，保持推文链接干净整洁</string>
+    <string name="switch_clean_desc">移除 t=、ref_* 及未开启自定义时的 ?a= 等追踪后缀，保持链接整洁</string>
 
     <!-- Live Test -->
     <string name="section_test_title">实时模拟与测试</string>

@@ -1,10 +1,11 @@
 package Akari.Twitter.share.util
 
 import android.content.Context
+import android.util.Base64
 import android.util.Log
 import Akari.Twitter.share.data.PrefManager
+import org.json.JSONObject
 import java.io.DataOutputStream
-import java.io.File
 
 object SuHelper {
 
@@ -15,7 +16,7 @@ object SuHelper {
     const val ACTION_UPDATE_CONFIG = "Akari.Twitter.share.ACTION_UPDATE_CONFIG"
 
     /**
-     * Executes shell commands as root (su).
+     * Executes shell commands as root (su) using UTF-8 encoding.
      */
     fun execRoot(vararg commands: String): Boolean {
         var process: Process? = null
@@ -24,9 +25,9 @@ object SuHelper {
             process = Runtime.getRuntime().exec("su")
             os = DataOutputStream(process.outputStream)
             for (cmd in commands) {
-                os.writeBytes("$cmd\n")
+                os.write("$cmd\n".toByteArray(Charsets.UTF_8))
             }
-            os.writeBytes("exit\n")
+            os.write("exit\n".toByteArray(Charsets.UTF_8))
             os.flush()
             val exitCode = process.waitFor()
             exitCode == 0
@@ -54,15 +55,27 @@ object SuHelper {
      * Synchronizes configuration files directly into Twitter's data directories
      * with matching permissions, ownership and SELinux contexts (chcon/restorecon)
      * so Twitter's untrusted_app domain can access it without restriction.
-     * Writes both a simple single-value file (custom_s.txt) and a JSON config.
+     * Uses JSONObject + Base64 encoding so arbitrary Unicode and shell metacharacters
+     * are written safely without shell injection or encoding corruption.
      */
     fun syncConfig(
         context: Context,
         customS: String,
         isEnabled: Boolean,
-        cleanTracking: Boolean
+        cleanTracking: Boolean,
+        customA: String = "",
+        customAEnabled: Boolean = false
     ): Boolean {
-        val jsonPayload = "{\"custom_s\":\"$customS\",\"is_enabled\":$isEnabled,\"clean_tracking\":$cleanTracking}"
+        val jsonPayload = JSONObject().apply {
+            put(PrefManager.KEY_CUSTOM_S, customS)
+            put(PrefManager.KEY_CUSTOM_A, customA)
+            put(PrefManager.KEY_CUSTOM_A_ENABLED, customAEnabled)
+            put(PrefManager.KEY_IS_ENABLED, isEnabled)
+            put(PrefManager.KEY_CLEAN_TRACKING, cleanTracking)
+        }.toString()
+
+        val customSB64 = Base64.encodeToString(customS.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
+        val jsonB64 = Base64.encodeToString(jsonPayload.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
         val moduleDataDir = context.applicationInfo.dataDir
 
         val cmds = mutableListOf<String>()
@@ -73,18 +86,16 @@ object SuHelper {
         cmds.add("chmod 666 $moduleDataDir/shared_prefs/* 2>/dev/null || true")
         cmds.add("restorecon -R $moduleDataDir 2>/dev/null || true")
 
-        // 2. Direct write into Twitter package's files directory (both JSON and plain text number)
+        // 2. Direct write into Twitter package's files directory (both JSON and plain text value)
         for (baseDir in listOf("/data/data/$TWITTER_PKG", "/data/user/0/$TWITTER_PKG")) {
             cmds.add("mkdir -p $baseDir/files 2>/dev/null || true")
-            // Plain text number file
-            cmds.add("echo -n '$customS' > $baseDir/files/custom_s.txt 2>/dev/null || true")
+            cmds.add("printf '%s' '$customSB64' | base64 -d > $baseDir/files/custom_s.txt 2>/dev/null || true")
             cmds.add("chmod 666 $baseDir/files/custom_s.txt 2>/dev/null || true")
             cmds.add("chown --reference=$baseDir/files $baseDir/files/custom_s.txt 2>/dev/null || true")
             cmds.add("chcon --reference=$baseDir/files $baseDir/files/custom_s.txt 2>/dev/null || true")
             cmds.add("restorecon $baseDir/files/custom_s.txt 2>/dev/null || true")
 
-            // JSON file
-            cmds.add("echo '$jsonPayload' > $baseDir/files/twi_from_67.json 2>/dev/null || true")
+            cmds.add("printf '%s' '$jsonB64' | base64 -d > $baseDir/files/twi_from_67.json 2>/dev/null || true")
             cmds.add("chmod 666 $baseDir/files/twi_from_67.json 2>/dev/null || true")
             cmds.add("chown --reference=$baseDir/files $baseDir/files/twi_from_67.json 2>/dev/null || true")
             cmds.add("chcon --reference=$baseDir/files $baseDir/files/twi_from_67.json 2>/dev/null || true")
@@ -95,9 +106,9 @@ object SuHelper {
         for (baseDir in listOf("/data/data/$TWITTER_LITE_PKG", "/data/user/0/$TWITTER_LITE_PKG")) {
             cmds.add("if [ -d $baseDir ]; then " +
                     "mkdir -p $baseDir/files && " +
-                    "echo -n '$customS' > $baseDir/files/custom_s.txt && " +
+                    "printf '%s' '$customSB64' | base64 -d > $baseDir/files/custom_s.txt && " +
                     "chmod 666 $baseDir/files/custom_s.txt && " +
-                    "echo '$jsonPayload' > $baseDir/files/twi_from_67.json && " +
+                    "printf '%s' '$jsonB64' | base64 -d > $baseDir/files/twi_from_67.json && " +
                     "chmod 666 $baseDir/files/twi_from_67.json && " +
                     "chown --reference=$baseDir/files $baseDir/files/custom_s.txt 2>/dev/null && " +
                     "chown --reference=$baseDir/files $baseDir/files/twi_from_67.json 2>/dev/null && " +
@@ -115,7 +126,9 @@ object SuHelper {
         val customS = newCustomS ?: PrefManager.getCustomS(context)
         val isEnabled = PrefManager.isEnabled(context)
         val cleanTracking = PrefManager.isCleanTracking(context)
-        syncConfig(context, customS, isEnabled, cleanTracking)
+        val customA = PrefManager.getCustomA(context)
+        val customAEnabled = PrefManager.isCustomAEnabled(context)
+        syncConfig(context, customS, isEnabled, cleanTracking, customA, customAEnabled)
 
         val cmds = listOf(
             // Force-stop Twitter and Twitter Lite

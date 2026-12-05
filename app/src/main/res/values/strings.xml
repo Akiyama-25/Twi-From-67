@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Twi From 67</string>
-    <string name="xposed_description">Modern LSPosed module to customize the "?s=" share source parameter in X (Twitter) 12.36+</string>
+    <string name="xposed_description">Modern LSPosed module to customize "?s=" share source and "?a=" attribution parameters in X (Twitter) 12.36+</string>
 
     <!-- Status -->
     <string name="status_active">LSPosed Active</string>
@@ -9,11 +9,14 @@
 
     <!-- Parameter Config -->
     <string name="section_param_title">Share Source Parameter (?s=)</string>
-    <string name="section_param_desc">Customize the source identification number appended to tweet share links</string>
-    <string name="hint_custom_s">Arabic digits (e.g. 67, 19, 46, leave empty for 67)</string>
+    <string name="section_param_desc">Customize the source value appended to tweet share links (any characters except spaces)</string>
+    <string name="hint_custom_s">Any non-space characters (e.g. 67, 19, text, Emoji; empty defaults to 67)</string>
+    <string name="switch_custom_a">Custom Share Attribution Code (?a=)</string>
+    <string name="switch_custom_a_desc">Embed custom ?a= value in tweet links only when enabled here</string>
+    <string name="hint_custom_a">Any non-space characters (e.g. _rSRApe91QBkFlDlrOQ, custom text)</string>
     <string name="btn_save">Save Settings</string>
     <string name="msg_saved_success">Settings saved successfully</string>
-    <string name="err_invalid_number">Please enter valid Arabic digits</string>
+    <string name="err_invalid_number">Please enter valid non-space characters</string>
 
     <!-- Presets -->
     <string name="presets_title">Quick Presets</string>
@@ -35,7 +38,7 @@
     <string name="switch_enable">Enable Hook</string>
     <string name="switch_enable_desc">Intercept clipboard and share intents in X</string>
     <string name="switch_clean">Strip Tracking Parameters</string>
-    <string name="switch_clean_desc">Remove extra parameters (e.g. ?a=...) and keep clean links</string>
+    <string name="switch_clean_desc">Remove extra tracking parameters (e.g. t=, ref_*, and ?a= when custom ?a= is off)</string>
 
     <!-- Live Test -->
     <string name="section_test_title">Live Simulation &amp; Test</string>
