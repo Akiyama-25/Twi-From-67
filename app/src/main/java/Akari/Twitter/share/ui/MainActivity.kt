@@ -9,6 +9,7 @@ import android.os.Bundle
 import android.text.Editable
 import android.text.InputFilter
 import android.text.TextWatcher
+import android.view.View
 import android.widget.Toast
 import androidx.activity.addCallback
 import androidx.activity.enableEdgeToEdge
@@ -31,7 +32,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var binding: ActivityMainBinding
 
     companion object {
-        const val SAMPLE_TWEET_URL = "https://x.com/MIT_CSAIL/status/1363172815315214336"
+        const val SAMPLE_TWEET_URL = "https://x.com/MIT_CSAIL/status/1363172815315214336?a=_rSRApe91QBkFlDlrOQ&s=19"
         const val GITHUB_REPO_URL = "https://github.com/Akiyama-25/Twi-From-67"
     }
 
@@ -85,25 +86,38 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun setupParameterControls() {
-        // Full-width to half-width auto-conversion & digits-only input filter (no length limit)
-        val digitFilter = InputFilter { source, start, end, _, _, _ ->
-            val sb = StringBuilder()
+        // Allow any non-whitespace character without breaking CJK IME composing spans
+        val noWhitespaceFilter = InputFilter { source, start, end, _, _, _ ->
+            var hasWhitespace = false
+            for (i in start until end) {
+                if (source[i].isWhitespace()) {
+                    hasWhitespace = true
+                    break
+                }
+            }
+            if (!hasWhitespace) return@InputFilter null
+            val sb = StringBuilder(end - start)
             for (i in start until end) {
                 val ch = source[i]
-                when (ch) {
-                    in '\uFF10'..'\uFF19' -> sb.append((ch.code - 0xFEE0).toChar())
-                    in '0'..'9' -> sb.append(ch)
-                    else -> {} // Discard any non-digit character
+                if (!ch.isWhitespace()) {
+                    sb.append(ch)
                 }
             }
             sb.toString()
         }
 
-        binding.editCustomS.filters = arrayOf(digitFilter)
+        binding.editCustomS.filters = arrayOf(noWhitespaceFilter)
+        binding.editCustomA.filters = arrayOf(noWhitespaceFilter)
 
         val currentVal = PrefManager.getCustomS(this)
         binding.editCustomS.setText(currentVal)
         highlightMatchingChip(currentVal)
+
+        val currentCustomA = PrefManager.getCustomA(this)
+        val isCustomAEnabled = PrefManager.isCustomAEnabled(this)
+        binding.editCustomA.setText(currentCustomA)
+        binding.switchCustomA.isChecked = isCustomAEnabled
+        binding.layoutCustomA.visibility = if (isCustomAEnabled) View.VISIBLE else View.GONE
 
         binding.editCustomS.setOnFocusChangeListener { _, hasFocus ->
             if (!hasFocus && binding.editCustomS.text.isNullOrBlank()) {
@@ -115,10 +129,32 @@ class MainActivity : AppCompatActivity() {
         binding.editCustomS.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                highlightMatchingChip(s?.toString() ?: "")
                 updateLiveTestPreview()
             }
             override fun afterTextChanged(s: Editable?) {}
         })
+
+        binding.editCustomA.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                updateLiveTestPreview()
+            }
+            override fun afterTextChanged(s: Editable?) {}
+        })
+
+        binding.switchCustomA.setOnCheckedChangeListener { _, isChecked ->
+            binding.layoutCustomA.visibility = if (isChecked) View.VISIBLE else View.GONE
+            PrefManager.setCustomAEnabled(this, isChecked)
+            broadcastConfigUpdate(
+                PrefManager.getCustomS(this),
+                binding.switchEnableHook.isChecked,
+                binding.switchCleanTracking.isChecked,
+                PrefManager.getCustomA(this),
+                isChecked
+            )
+            updateLiveTestPreview()
+        }
 
         // Setup preset chips
         binding.chipIphoneApp.setOnClickListener { selectPreset("46") }
@@ -172,12 +208,20 @@ class MainActivity : AppCompatActivity() {
         binding.chipWebEmail.isChecked = (value == "17")
     }
 
-    private fun broadcastConfigUpdate(customS: String, isEnabled: Boolean, cleanTracking: Boolean) {
+    private fun broadcastConfigUpdate(
+        customS: String,
+        isEnabled: Boolean,
+        cleanTracking: Boolean,
+        customA: String,
+        customAEnabled: Boolean
+    ) {
         try {
             for (pkg in listOf(SuHelper.TWITTER_PKG, SuHelper.TWITTER_LITE_PKG)) {
                 val intent = Intent(SuHelper.ACTION_UPDATE_CONFIG).apply {
                     setPackage(pkg)
                     putExtra("custom_s", customS)
+                    putExtra("custom_a", customA)
+                    putExtra("custom_a_enabled", customAEnabled)
                     putExtra("is_enabled", isEnabled)
                     putExtra("clean_tracking", cleanTracking)
                 }
@@ -187,35 +231,47 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun saveConfiguration() {
-        val rawInput = binding.editCustomS.text?.toString()?.trim() ?: ""
-        val sanitized = DigitConverter.sanitizeDigits(rawInput)
+        val rawSInput = binding.editCustomS.text?.toString() ?: ""
+        val sanitizedS = DigitConverter.sanitizeParam(rawSInput)
 
-        val finalVal = if (sanitized.isEmpty()) {
+        val finalS = if (sanitizedS.isEmpty()) {
             binding.editCustomS.setText(DigitConverter.DEFAULT_S)
             binding.editCustomS.setSelection(DigitConverter.DEFAULT_S.length)
             DigitConverter.DEFAULT_S
         } else {
-            if (sanitized != rawInput) {
-                binding.editCustomS.setText(sanitized)
-                binding.editCustomS.setSelection(sanitized.length)
+            if (sanitizedS != rawSInput) {
+                binding.editCustomS.setText(sanitizedS)
+                binding.editCustomS.setSelection(sanitizedS.length)
             }
-            sanitized
+            sanitizedS
         }
 
-        binding.layoutCustomS.error = null
+        val rawAInput = binding.editCustomA.text?.toString() ?: ""
+        val finalA = DigitConverter.sanitizeParam(rawAInput)
+        if (finalA != rawAInput) {
+            binding.editCustomA.setText(finalA)
+            binding.editCustomA.setSelection(finalA.length)
+        }
 
-        PrefManager.setCustomS(this, finalVal)
-        highlightMatchingChip(finalVal)
+        val customAEnabled = binding.switchCustomA.isChecked
+
+        binding.layoutCustomS.error = null
+        binding.layoutCustomA.error = null
+
+        PrefManager.setCustomS(this, finalS)
+        PrefManager.setCustomA(this, finalA)
+        PrefManager.setCustomAEnabled(this, customAEnabled)
+        highlightMatchingChip(finalS)
 
         val isEnabled = PrefManager.isEnabled(this)
         val cleanTracking = PrefManager.isCleanTracking(this)
 
         // Send runtime Broadcast IPC directly into Twitter process
-        broadcastConfigUpdate(finalVal, isEnabled, cleanTracking)
+        broadcastConfigUpdate(finalS, isEnabled, cleanTracking, finalA, customAEnabled)
 
         // Secret Easter Egg Requirement:
         // When user enters a value containing consecutive "67" and saves, show Toast "67676767".
-        if (DigitConverter.shouldTriggerEasterEgg(finalVal)) {
+        if (DigitConverter.shouldTriggerEasterEgg(finalS)) {
             Toast.makeText(this, DigitConverter.EASTER_EGG_TOAST, Toast.LENGTH_SHORT).show()
         } else {
             Toast.makeText(this, getString(R.string.msg_saved_success), Toast.LENGTH_SHORT).show()
@@ -231,7 +287,9 @@ class MainActivity : AppCompatActivity() {
             broadcastConfigUpdate(
                 PrefManager.getCustomS(this),
                 isChecked,
-                binding.switchCleanTracking.isChecked
+                binding.switchCleanTracking.isChecked,
+                PrefManager.getCustomA(this),
+                binding.switchCustomA.isChecked
             )
             updateLiveTestPreview()
         }
@@ -241,7 +299,9 @@ class MainActivity : AppCompatActivity() {
             broadcastConfigUpdate(
                 PrefManager.getCustomS(this),
                 binding.switchEnableHook.isChecked,
-                isChecked
+                isChecked,
+                PrefManager.getCustomA(this),
+                binding.switchCustomA.isChecked
             )
             updateLiveTestPreview()
         }
@@ -278,10 +338,12 @@ class MainActivity : AppCompatActivity() {
 
     private fun updateLiveTestPreview() {
         val inputUrl = binding.editTestUrl.text?.toString() ?: ""
-        val targetS = binding.editCustomS.text?.toString()?.ifBlank { DigitConverter.DEFAULT_S } ?: DigitConverter.DEFAULT_S
+        val targetS = DigitConverter.sanitizeParam(binding.editCustomS.text).ifEmpty { DigitConverter.DEFAULT_S }
         val cleanTracking = binding.switchCleanTracking.isChecked
+        val customAEnabled = binding.switchCustomA.isChecked
+        val targetA = DigitConverter.sanitizeParam(binding.editCustomA.text)
 
-        val rewritten = TweetUrlModifier.modify(inputUrl, targetS, cleanTracking)
+        val rewritten = TweetUrlModifier.modify(inputUrl, targetS, cleanTracking, targetA, customAEnabled)
         binding.tvTestResult.text = rewritten
     }
 

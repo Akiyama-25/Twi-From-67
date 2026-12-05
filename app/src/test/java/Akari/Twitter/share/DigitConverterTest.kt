@@ -9,6 +9,31 @@ import org.junit.Test
 class DigitConverterTest {
 
     @Test
+    fun testSanitizeParamAllowsAnyNonWhitespace() {
+        assertEquals("67", DigitConverter.sanitizeParam("67"))
+        assertEquals("中文_ABC-123~🚀!@#\$%^&*()", DigitConverter.sanitizeParam("中文_ABC-123~🚀!@#\$%^&*()"))
+        assertEquals("あいう한글「テスト」", DigitConverter.sanitizeParam("あいう 한글\t「テスト」\n"))
+        assertEquals("helloWorld", DigitConverter.sanitizeParam("  hello \u3000 World  "))
+        assertEquals("", DigitConverter.sanitizeParam("   \t\n\r  "))
+        assertEquals("", DigitConverter.sanitizeParam(null))
+    }
+
+    @Test
+    fun testIsValidParam() {
+        assertTrue(DigitConverter.isValidParam("67"))
+        assertTrue(DigitConverter.isValidParam("中文测试"))
+        assertTrue(DigitConverter.isValidParam("🚀✨"))
+        assertTrue(DigitConverter.isValidParam("_rSRApe91QBkFlDlrOQ"))
+        assertTrue(DigitConverter.isValidParam("a-b_c.d~e!$'()*+,;:@/?#&%"))
+        assertFalse(DigitConverter.isValidParam(""))
+        assertFalse(DigitConverter.isValidParam(null))
+        assertFalse(DigitConverter.isValidParam(" "))
+        assertFalse(DigitConverter.isValidParam("hello world"))
+        assertFalse(DigitConverter.isValidParam("hello\tworld"))
+        assertFalse(DigitConverter.isValidParam("hello\u3000world"))
+    }
+
+    @Test
     fun testHalfWidthDigitsWithoutLengthLimit() {
         assertEquals("67", DigitConverter.sanitizeDigits("67"))
         assertEquals("19", DigitConverter.sanitizeDigits("19"))
@@ -49,6 +74,7 @@ class DigitConverterTest {
         assertTrue(DigitConverter.shouldTriggerEasterEgg("670"))
         assertTrue(DigitConverter.shouldTriggerEasterEgg("1236789"))
         assertTrue(DigitConverter.shouldTriggerEasterEgg("667"))
+        assertTrue(DigitConverter.shouldTriggerEasterEgg("中文67🚀"))
         assertFalse(DigitConverter.shouldTriggerEasterEgg("76"))
         assertFalse(DigitConverter.shouldTriggerEasterEgg("607"))
         assertFalse(DigitConverter.shouldTriggerEasterEgg("6"))

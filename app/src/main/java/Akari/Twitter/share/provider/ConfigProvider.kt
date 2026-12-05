@@ -23,6 +23,8 @@ class ConfigProvider : ContentProvider() {
         if (method == METHOD_GET_CONFIG) {
             val bundle = Bundle()
             bundle.putString(PrefManager.KEY_CUSTOM_S, PrefManager.getCustomS(ctx))
+            bundle.putString(PrefManager.KEY_CUSTOM_A, PrefManager.getCustomA(ctx))
+            bundle.putBoolean(PrefManager.KEY_CUSTOM_A_ENABLED, PrefManager.isCustomAEnabled(ctx))
             bundle.putBoolean(PrefManager.KEY_IS_ENABLED, PrefManager.isEnabled(ctx))
             bundle.putBoolean(PrefManager.KEY_CLEAN_TRACKING, PrefManager.isCleanTracking(ctx))
             return bundle

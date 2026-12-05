@@ -11,6 +11,8 @@ object PrefManager {
 
     const val PREFS_NAME = "settings"
     const val KEY_CUSTOM_S = "custom_s"
+    const val KEY_CUSTOM_A = "custom_a"
+    const val KEY_CUSTOM_A_ENABLED = "custom_a_enabled"
     const val KEY_IS_ENABLED = "is_enabled"
     const val KEY_CLEAN_TRACKING = "clean_tracking"
     const val KEY_LANGUAGE = "language"
@@ -31,25 +33,37 @@ object PrefManager {
 
     fun getCustomS(context: Context): String {
         val s = getPrefs(context).getString(KEY_CUSTOM_S, DigitConverter.DEFAULT_S)
-        return if (!s.isNullOrEmpty() && DigitConverter.isValidDigits(s)) s else DigitConverter.DEFAULT_S
+        return if (DigitConverter.isValidParam(s)) s!! else DigitConverter.DEFAULT_S
     }
 
     fun setCustomS(context: Context, value: String) {
-        val sanitized = DigitConverter.sanitizeDigits(value)
+        val sanitized = DigitConverter.sanitizeParam(value)
         val finalVal = if (sanitized.isNotEmpty()) sanitized else DigitConverter.DEFAULT_S
 
-        // Write synchronously via commit() to both WORLD_READABLE and PRIVATE
-        try {
-            @Suppress("DEPRECATION")
-            context.getSharedPreferences(PREFS_NAME, Context.MODE_WORLD_READABLE)
-                .edit().putString(KEY_CUSTOM_S, finalVal).commit()
-        } catch (_: Throwable) {}
+        writeString(context, KEY_CUSTOM_S, finalVal)
+        makeWorldReadable(context)
+        asyncRootSync(context)
+    }
 
-        try {
-            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                .edit().putString(KEY_CUSTOM_S, finalVal).commit()
-        } catch (_: Throwable) {}
+    fun getCustomA(context: Context): String {
+        val a = getPrefs(context).getString(KEY_CUSTOM_A, DigitConverter.DEFAULT_A) ?: DigitConverter.DEFAULT_A
+        return DigitConverter.sanitizeParam(a)
+    }
 
+    fun setCustomA(context: Context, value: String) {
+        val sanitized = DigitConverter.sanitizeParam(value)
+
+        writeString(context, KEY_CUSTOM_A, sanitized)
+        makeWorldReadable(context)
+        asyncRootSync(context)
+    }
+
+    fun isCustomAEnabled(context: Context): Boolean {
+        return getPrefs(context).getBoolean(KEY_CUSTOM_A_ENABLED, false)
+    }
+
+    fun setCustomAEnabled(context: Context, enabled: Boolean) {
+        writeBoolean(context, KEY_CUSTOM_A_ENABLED, enabled)
         makeWorldReadable(context)
         asyncRootSync(context)
     }
@@ -59,17 +73,7 @@ object PrefManager {
     }
 
     fun setEnabled(context: Context, enabled: Boolean) {
-        try {
-            @Suppress("DEPRECATION")
-            context.getSharedPreferences(PREFS_NAME, Context.MODE_WORLD_READABLE)
-                .edit().putBoolean(KEY_IS_ENABLED, enabled).commit()
-        } catch (_: Throwable) {}
-
-        try {
-            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                .edit().putBoolean(KEY_IS_ENABLED, enabled).commit()
-        } catch (_: Throwable) {}
-
+        writeBoolean(context, KEY_IS_ENABLED, enabled)
         makeWorldReadable(context)
         asyncRootSync(context)
     }
@@ -79,17 +83,7 @@ object PrefManager {
     }
 
     fun setCleanTracking(context: Context, clean: Boolean) {
-        try {
-            @Suppress("DEPRECATION")
-            context.getSharedPreferences(PREFS_NAME, Context.MODE_WORLD_READABLE)
-                .edit().putBoolean(KEY_CLEAN_TRACKING, clean).commit()
-        } catch (_: Throwable) {}
-
-        try {
-            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                .edit().putBoolean(KEY_CLEAN_TRACKING, clean).commit()
-        } catch (_: Throwable) {}
-
+        writeBoolean(context, KEY_CLEAN_TRACKING, clean)
         makeWorldReadable(context)
         asyncRootSync(context)
     }
@@ -104,6 +98,32 @@ object PrefManager {
             .edit().putString(KEY_LANGUAGE, langCode).apply()
     }
 
+    private fun writeString(context: Context, key: String, value: String) {
+        try {
+            @Suppress("DEPRECATION")
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_WORLD_READABLE)
+                .edit().putString(key, value).commit()
+        } catch (_: Throwable) {}
+
+        try {
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit().putString(key, value).commit()
+        } catch (_: Throwable) {}
+    }
+
+    private fun writeBoolean(context: Context, key: String, value: Boolean) {
+        try {
+            @Suppress("DEPRECATION")
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_WORLD_READABLE)
+                .edit().putBoolean(key, value).commit()
+        } catch (_: Throwable) {}
+
+        try {
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit().putBoolean(key, value).commit()
+        } catch (_: Throwable) {}
+    }
+
     private fun asyncRootSync(context: Context) {
         thread(isDaemon = true) {
             try {
@@ -111,7 +131,9 @@ object PrefManager {
                     context,
                     getCustomS(context),
                     isEnabled(context),
-                    isCleanTracking(context)
+                    isCleanTracking(context),
+                    getCustomA(context),
+                    isCustomAEnabled(context)
                 )
             } catch (_: Throwable) {}
         }

@@ -11,6 +11,8 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.net.Uri
 import android.os.Bundle
+import android.util.Xml
+import Akari.Twitter.share.util.DigitConverter
 import de.robv.android.xposed.IXposedHookLoadPackage
 import de.robv.android.xposed.IXposedHookZygoteInit
 import de.robv.android.xposed.XC_MethodHook
@@ -19,7 +21,10 @@ import de.robv.android.xposed.XSharedPreferences
 import de.robv.android.xposed.XposedBridge
 import de.robv.android.xposed.XposedHelpers
 import de.robv.android.xposed.callbacks.XC_LoadPackage.LoadPackageParam
+import org.json.JSONObject
+import org.xmlpull.v1.XmlPullParser
 import java.io.File
+import java.io.StringReader
 
 class MainHook : IXposedHookLoadPackage, IXposedHookZygoteInit {
 
@@ -42,7 +47,7 @@ class MainHook : IXposedHookLoadPackage, IXposedHookZygoteInit {
         private var isReceiverRegistered = false
 
         @Volatile
-        private var cachedConfig: HookConfig = HookConfig(true, "67", false)
+        private var cachedConfig: HookConfig = HookConfig(true, "67", false, "", false)
 
         fun getXPreferences(): XSharedPreferences {
             val pref = xSharedPreferences ?: XSharedPreferences(MODULE_PKG, PREFS_NAME)
@@ -76,24 +81,38 @@ class MainHook : IXposedHookLoadPackage, IXposedHookZygoteInit {
                         override fun onReceive(ctx: Context?, intent: Intent?) {
                             if (intent == null) return
                             val customS = intent.getStringExtra("custom_s")
+                            val customA = DigitConverter.sanitizeParam(intent.getStringExtra("custom_a"))
+                            val customAEnabled = intent.getBooleanExtra("custom_a_enabled", false)
                             val isEnabled = intent.getBooleanExtra("is_enabled", true)
                             val cleanTracking = intent.getBooleanExtra("clean_tracking", false)
 
-                            if (!customS.isNullOrEmpty() && customS.all { it in '0'..'9' }) {
-                                val cfg = HookConfig(isEnabled, customS, cleanTracking)
+                            if (DigitConverter.isValidParam(customS)) {
+                                val validS = customS!!
+                                val cfg = HookConfig(isEnabled, validS, cleanTracking, customA, customAEnabled)
                                 cachedConfig = cfg
-                                XposedBridge.log("[$TAG] Broadcast received config update: customS=$customS")
+                                XposedBridge.log("[$TAG] Broadcast received config update: customS=$validS, customAEnabled=$customAEnabled")
 
                                 // Persist to Twitter's own internal storage
                                 ctx?.let { c ->
                                     try {
                                         c.getSharedPreferences(INTERNAL_PREF, Context.MODE_PRIVATE)
                                             .edit()
-                                            .putString("custom_s", customS)
+                                            .putString("custom_s", validS)
+                                            .putString("custom_a", customA)
+                                            .putBoolean("custom_a_enabled", customAEnabled)
                                             .putBoolean("is_enabled", isEnabled)
                                             .putBoolean("clean_tracking", cleanTracking)
                                             .commit()
-                                        File(c.filesDir, "custom_s.txt").writeText(customS)
+
+                                        val jsonPayload = JSONObject().apply {
+                                            put("custom_s", validS)
+                                            put("custom_a", customA)
+                                            put("custom_a_enabled", customAEnabled)
+                                            put("is_enabled", isEnabled)
+                                            put("clean_tracking", cleanTracking)
+                                        }.toString()
+                                        File(c.filesDir, "twi_from_67.json").writeText(jsonPayload, Charsets.UTF_8)
+                                        File(c.filesDir, "custom_s.txt").writeText(validS, Charsets.UTF_8)
                                     } catch (_: Throwable) {}
                                 }
                             }
@@ -234,7 +253,9 @@ class MainHook : IXposedHookLoadPackage, IXposedHookZygoteInit {
                                 val rewritten = TweetUrlModifier.modify(
                                     text,
                                     config.customS,
-                                    config.cleanTracking
+                                    config.cleanTracking,
+                                    config.customA,
+                                    config.customAEnabled
                                 )
                                 if (rewritten != text) {
                                     newItems.add(ClipData.Item(rewritten))
@@ -334,7 +355,9 @@ class MainHook : IXposedHookLoadPackage, IXposedHookZygoteInit {
                                     val modified = TweetUrlModifier.modify(
                                         value,
                                         config.customS,
-                                        config.cleanTracking
+                                        config.cleanTracking,
+                                        config.customA,
+                                        config.customAEnabled
                                     )
                                     param.args[1] = modified
                                     XposedBridge.log("[$TAG] Modified Intent.putExtra ($name): $value -> $modified")
@@ -368,6 +391,12 @@ class MainHook : IXposedHookLoadPackage, IXposedHookZygoteInit {
                                 param.args[1] = config.customS
                                 XposedBridge.log("[$TAG] Uri.Builder appendQueryParameter 's' replaced: ${config.customS}")
                             }
+                        } else if (key == "a") {
+                            val config = loadConfig(null)
+                            if (config.isEnabled && config.customAEnabled && config.customA.isNotEmpty()) {
+                                param.args[1] = config.customA
+                                XposedBridge.log("[$TAG] Uri.Builder appendQueryParameter 'a' replaced: ${config.customA}")
+                            }
                         }
                     }
                 }
@@ -394,7 +423,13 @@ class MainHook : IXposedHookLoadPackage, IXposedHookZygoteInit {
     private fun modifyIntentText(intent: Intent, config: HookConfig) {
         val text = intent.getStringExtra(Intent.EXTRA_TEXT)
         if (text != null && TweetUrlModifier.containsTweetUrl(text)) {
-            val modified = TweetUrlModifier.modify(text, config.customS, config.cleanTracking)
+            val modified = TweetUrlModifier.modify(
+                text,
+                config.customS,
+                config.cleanTracking,
+                config.customA,
+                config.customAEnabled
+            )
             intent.putExtra(Intent.EXTRA_TEXT, modified)
             XposedBridge.log("[$TAG] Modified share intent EXTRA_TEXT: $text -> $modified")
         }
@@ -405,7 +440,13 @@ class MainHook : IXposedHookLoadPackage, IXposedHookZygoteInit {
                 val item = clip.getItemAt(i)
                 val clipText = item.text?.toString()
                 if (clipText != null && TweetUrlModifier.containsTweetUrl(clipText)) {
-                    val modified = TweetUrlModifier.modify(clipText, config.customS, config.cleanTracking)
+                    val modified = TweetUrlModifier.modify(
+                        clipText,
+                        config.customS,
+                        config.cleanTracking,
+                        config.customA,
+                        config.customAEnabled
+                    )
                     intent.clipData = ClipData.newPlainText(clip.description?.label ?: "text", modified)
                     break
                 }
@@ -416,36 +457,59 @@ class MainHook : IXposedHookLoadPackage, IXposedHookZygoteInit {
     data class HookConfig(
         val isEnabled: Boolean = true,
         val customS: String = "67",
-        val cleanTracking: Boolean = false
+        val cleanTracking: Boolean = false,
+        val customA: String = "",
+        val customAEnabled: Boolean = false
     )
+
+    private fun parsePrefsXml(xmlContent: String): HookConfig? {
+        return try {
+            val parser = Xml.newPullParser()
+            parser.setInput(StringReader(xmlContent))
+            var customS: String? = null
+            var customA = ""
+            var customAEnabled = false
+            var isEnabled = true
+            var cleanTracking = false
+
+            var eventType = parser.eventType
+            while (eventType != XmlPullParser.END_DOCUMENT) {
+                if (eventType == XmlPullParser.START_TAG) {
+                    val tag = parser.name
+                    val nameAttr = parser.getAttributeValue(null, "name")
+                    if (tag == "string" && nameAttr != null) {
+                        val value = parser.nextText()
+                        when (nameAttr) {
+                            "custom_s" -> customS = value
+                            "custom_a" -> customA = DigitConverter.sanitizeParam(value)
+                        }
+                    } else if (tag == "boolean" && nameAttr != null) {
+                        val boolVal = parser.getAttributeValue(null, "value") == "true"
+                        when (nameAttr) {
+                            "is_enabled" -> isEnabled = boolVal
+                            "clean_tracking" -> cleanTracking = boolVal
+                            "custom_a_enabled" -> customAEnabled = boolVal
+                        }
+                    }
+                }
+                eventType = parser.next()
+            }
+
+            if (DigitConverter.isValidParam(customS)) {
+                HookConfig(isEnabled, customS!!, cleanTracking, customA, customAEnabled)
+            } else {
+                null
+            }
+        } catch (_: Throwable) {
+            null
+        }
+    }
 
     private fun loadConfig(context: Context?): HookConfig {
         val effectiveContext = getEffectiveContext(context)
         registerConfigReceiverIfNeeded(effectiveContext)
 
-        // Tier 1: Plain text file in Twitter's own files directory (e.g. custom_s.txt)
-        val textCandidates = listOf(
-            File("/data/data/$TWITTER_PKG/files/custom_s.txt"),
-            File("/data/user/0/$TWITTER_PKG/files/custom_s.txt"),
-            File("/data/data/$TWITTER_LITE_PKG/files/custom_s.txt"),
-            File("/data/user/0/$TWITTER_LITE_PKG/files/custom_s.txt"),
-            if (effectiveContext != null) File(effectiveContext.filesDir, "custom_s.txt") else null
-        )
-        for (f in textCandidates) {
-            if (f != null && f.exists() && f.canRead()) {
-                try {
-                    val textVal = f.readText().trim()
-                    if (textVal.isNotEmpty() && textVal.all { it in '0'..'9' }) {
-                        val cfg = HookConfig(true, textVal, cachedConfig.cleanTracking)
-                        cachedConfig = cfg
-                        XposedBridge.log("[$TAG] Tier 1 loaded custom_s.txt: $textVal")
-                        return cfg
-                    }
-                } catch (_: Throwable) {}
-            }
-        }
-
-        // Tier 2: Direct JSON file in Twitter's own files directory
+        // Tier 1: Direct JSON file in Twitter's own files directory (carries full config)
         val jsonCandidates = listOf(
             File("/data/data/$TWITTER_PKG/files/twi_from_67.json"),
             File("/data/user/0/$TWITTER_PKG/files/twi_from_67.json"),
@@ -456,39 +520,44 @@ class MainHook : IXposedHookLoadPackage, IXposedHookZygoteInit {
         for (targetFile in jsonCandidates) {
             if (targetFile != null && targetFile.exists() && targetFile.canRead()) {
                 try {
-                    val content = targetFile.readText()
-                    val customS = Regex("\"custom_s\"\\s*:\\s*\"([0-9]+)\"").find(content)?.groupValues?.get(1)
-                    val isEnabled = !content.contains("\"is_enabled\":false")
-                    val cleanTracking = content.contains("\"clean_tracking\":true")
-                    if (!customS.isNullOrEmpty()) {
-                        val cfg = HookConfig(isEnabled, customS, cleanTracking)
+                    val content = targetFile.readText(Charsets.UTF_8)
+                    val json = JSONObject(content)
+                    val customS = json.optString("custom_s", "")
+                    if (DigitConverter.isValidParam(customS)) {
+                        val isEnabled = json.optBoolean("is_enabled", true)
+                        val cleanTracking = json.optBoolean("clean_tracking", false)
+                        val customA = DigitConverter.sanitizeParam(json.optString("custom_a", ""))
+                        val customAEnabled = json.optBoolean("custom_a_enabled", false)
+                        val cfg = HookConfig(isEnabled, customS, cleanTracking, customA, customAEnabled)
                         cachedConfig = cfg
-                        XposedBridge.log("[$TAG] Tier 2 loaded twi_from_67.json: customS=$customS")
+                        XposedBridge.log("[$TAG] Tier 1 loaded twi_from_67.json: customS=$customS, customAEnabled=$customAEnabled")
                         return cfg
                     }
                 } catch (t: Throwable) {
-                    XposedBridge.log("[$TAG] Tier 2 JSON error: ${t.message}")
+                    XposedBridge.log("[$TAG] Tier 1 JSON error: ${t.message}")
                 }
             }
         }
 
-        // Tier 3: Twitter internal SharedPreferences (persisted via Broadcast)
+        // Tier 2: Twitter internal SharedPreferences (persisted via Broadcast)
         if (effectiveContext != null) {
             try {
                 val sp = effectiveContext.getSharedPreferences(INTERNAL_PREF, Context.MODE_PRIVATE)
                 val customS = sp.getString("custom_s", null)
-                if (!customS.isNullOrEmpty() && customS.all { it in '0'..'9' }) {
+                if (DigitConverter.isValidParam(customS)) {
                     val isEnabled = sp.getBoolean("is_enabled", true)
                     val cleanTracking = sp.getBoolean("clean_tracking", false)
-                    val cfg = HookConfig(isEnabled, customS, cleanTracking)
+                    val customA = DigitConverter.sanitizeParam(sp.getString("custom_a", ""))
+                    val customAEnabled = sp.getBoolean("custom_a_enabled", false)
+                    val cfg = HookConfig(isEnabled, customS!!, cleanTracking, customA, customAEnabled)
                     cachedConfig = cfg
-                    XposedBridge.log("[$TAG] Tier 3 loaded internal SharedPreferences: customS=$customS")
+                    XposedBridge.log("[$TAG] Tier 2 loaded internal SharedPreferences: customS=$customS")
                     return cfg
                 }
             } catch (_: Throwable) {}
         }
 
-        // Tier 4: Direct file from module's shared_prefs (if readable)
+        // Tier 3: Direct file from module's shared_prefs (if readable)
         val modulePrefCandidates = listOf(
             File("/data/data/$MODULE_PKG/shared_prefs/$PREFS_NAME.xml"),
             File("/data/user/0/$MODULE_PKG/shared_prefs/$PREFS_NAME.xml"),
@@ -497,58 +566,80 @@ class MainHook : IXposedHookLoadPackage, IXposedHookZygoteInit {
         for (prefFile in modulePrefCandidates) {
             if (prefFile.exists() && prefFile.canRead()) {
                 try {
-                    val text = prefFile.readText()
-                    val match = Regex("<string name=\"custom_s\">([0-9]+)</string>").find(text)
-                    if (match != null) {
-                        val customS = match.groupValues[1]
-                        val isEnabled = !text.contains("<boolean name=\"is_enabled\" value=\"false\"")
-                        val cleanTracking = text.contains("<boolean name=\"clean_tracking\" value=\"true\"")
-                        val cfg = HookConfig(isEnabled, customS, cleanTracking)
+                    val text = prefFile.readText(Charsets.UTF_8)
+                    val cfg = parsePrefsXml(text)
+                    if (cfg != null) {
                         cachedConfig = cfg
-                        XposedBridge.log("[$TAG] Tier 4 loaded module XML: customS=$customS")
+                        XposedBridge.log("[$TAG] Tier 3 loaded module XML: customS=${cfg.customS}")
                         return cfg
                     }
                 } catch (_: Throwable) {}
             }
         }
 
-        // Tier 5: LSPosed XSharedPreferences
+        // Tier 4: LSPosed XSharedPreferences
         try {
             val pref = getXPreferences()
             pref.reload()
             if (pref.contains("custom_s")) {
                 val customS = pref.getString("custom_s", null)
-                if (!customS.isNullOrEmpty() && customS.all { it in '0'..'9' }) {
+                if (DigitConverter.isValidParam(customS)) {
                     val isEnabled = pref.getBoolean("is_enabled", true)
                     val cleanTracking = pref.getBoolean("clean_tracking", false)
-                    val cfg = HookConfig(isEnabled, customS, cleanTracking)
+                    val customA = DigitConverter.sanitizeParam(pref.getString("custom_a", ""))
+                    val customAEnabled = pref.getBoolean("custom_a_enabled", false)
+                    val cfg = HookConfig(isEnabled, customS!!, cleanTracking, customA, customAEnabled)
                     cachedConfig = cfg
-                    XposedBridge.log("[$TAG] Tier 5 loaded XSharedPreferences: customS=$customS")
+                    XposedBridge.log("[$TAG] Tier 4 loaded XSharedPreferences: customS=$customS")
                     return cfg
                 }
             }
         } catch (t: Throwable) {
-            XposedBridge.log("[$TAG] Tier 5 XSharedPreferences error: ${t.message}")
+            XposedBridge.log("[$TAG] Tier 4 XSharedPreferences error: ${t.message}")
         }
 
-        // Tier 6: ContentProvider query
+        // Tier 5: ContentProvider query
         if (effectiveContext != null) {
             try {
                 val uri = Uri.parse("content://Akari.Twitter.share.provider/config")
                 val bundle = effectiveContext.contentResolver.call(uri, "getConfig", null, null)
                 if (bundle != null && bundle.containsKey("custom_s")) {
                     val customS = bundle.getString("custom_s", null)
-                    if (!customS.isNullOrEmpty() && customS.all { it in '0'..'9' }) {
+                    if (DigitConverter.isValidParam(customS)) {
                         val isEnabled = bundle.getBoolean("is_enabled", true)
                         val cleanTracking = bundle.getBoolean("clean_tracking", false)
-                        val cfg = HookConfig(isEnabled, customS, cleanTracking)
+                        val customA = DigitConverter.sanitizeParam(bundle.getString("custom_a", ""))
+                        val customAEnabled = bundle.getBoolean("custom_a_enabled", false)
+                        val cfg = HookConfig(isEnabled, customS!!, cleanTracking, customA, customAEnabled)
                         cachedConfig = cfg
-                        XposedBridge.log("[$TAG] Tier 6 loaded ContentProvider: customS=$customS")
+                        XposedBridge.log("[$TAG] Tier 5 loaded ContentProvider: customS=$customS")
                         return cfg
                     }
                 }
             } catch (t: Throwable) {
-                XposedBridge.log("[$TAG] Tier 6 ContentProvider query error: ${t.message}")
+                XposedBridge.log("[$TAG] Tier 5 ContentProvider query error: ${t.message}")
+            }
+        }
+
+        // Tier 6: Legacy plain text file in Twitter's own files directory (e.g. custom_s.txt)
+        val textCandidates = listOf(
+            File("/data/data/$TWITTER_PKG/files/custom_s.txt"),
+            File("/data/user/0/$TWITTER_PKG/files/custom_s.txt"),
+            File("/data/data/$TWITTER_LITE_PKG/files/custom_s.txt"),
+            File("/data/user/0/$TWITTER_LITE_PKG/files/custom_s.txt"),
+            if (effectiveContext != null) File(effectiveContext.filesDir, "custom_s.txt") else null
+        )
+        for (f in textCandidates) {
+            if (f != null && f.exists() && f.canRead()) {
+                try {
+                    val textVal = DigitConverter.sanitizeParam(f.readText(Charsets.UTF_8))
+                    if (DigitConverter.isValidParam(textVal)) {
+                        val cfg = cachedConfig.copy(isEnabled = true, customS = textVal)
+                        cachedConfig = cfg
+                        XposedBridge.log("[$TAG] Tier 6 loaded custom_s.txt: $textVal")
+                        return cfg
+                    }
+                } catch (_: Throwable) {}
             }
         }
 
